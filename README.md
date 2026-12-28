@@ -2,6 +2,11 @@
 
 A fork of SimsponsRoadRage--QilinRecomp that runs the E3 2001 build of The Simpsons: Road Rage
 
+## Windows launcher
+
+**[Download the prebuilt Windows x64 launcher (ZIP)](https://github.com/crede03/e3_roadrage/releases/download/e3-1.0.0/e3-roadrage-1.0.0-windows-x64.zip)**
+
+Extract the ZIP, open **Play E3 Road Rage.exe**, and select your extracted 12 May 2001 Xbox E3 Alpha disc folder containing `default.xbe`. The bundled compiler builds the runner locally on first use. No separate source download is required.
 
 
 ## AI disclaimer
@@ -25,10 +30,6 @@ However, the build requires an Xbox Alpha Development Kit to run. Given the fact
 - Press **F10** for session-only cheats. Unlock drivers and five supplied maps, add 30 seconds, freeze or resume the timer, or toggle player vehicle collision bypass.
 - Mountains has no dedicated track on this disc. Drivers configured for the missing Family Sedan mesh use the supplied Pink Family Car mesh.
 
-## Windows launcher
-
-Download the Windows x64 launcher ZIP from the [1.0.0 release](https://github.com/crede03/e3_roadrage/releases/tag/e3-1.0.0). Extract the whole ZIP, open **Play E3 Road Rage.exe**, and select your extracted 12 May 2001 E3 disc folder. The launcher includes the compiler and builds the runner locally on first use.
-
 ## Build from source on Windows
 
 Install Visual Studio Build Tools with Desktop development with C++, the Windows SDK, CMake and Git. Use an extracted copy of the registered 12 May 2001 Xbox E3 Alpha, including its adjacent disc files.
@@ -43,3 +44,7 @@ From the source folder, run:
 The release contains the build sources. The script generates the lift and builds the runner locally from your disc. Keep the disc and generated build output outside anything you publish. See [the Alpha build documentation](docs/multi-game.md#road-rage-e3-alpha-12-may-2001) for captures and diagnostics.
 
 Upstream documentation is preserved in [README-upstream.md](README-upstream.md).
+
+## Contributors
+
+- **OpenAI Codex** — contributed to the E3 port, cheat menu, and Windows launcher packaging.
