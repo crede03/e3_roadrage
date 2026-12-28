@@ -4,13 +4,13 @@ A fork of SimsponsRoadRage--QilinRecomp that runs the E3 2001 build of The Simps
 
 
 
-##### AI disclaimer
+## AI disclaimer
 
 For the sake of clarity, I must say that Codex was used heavily in the creation of this fork. If you're looking to avoid AI-assisted recomps, roadrage-e3 isn't for you.
 
 
 
-##### Why does this exist?
+## Why does this exist?
 
 The Simpsons Road Rage's E3 prototype is a rather fascinating build - it has a more cartoonish art style compared to the final game, Evergreen Terrace and the Entertainment District are connected as one map, and there's tons of cut art and voice lines.
 
