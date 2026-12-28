@@ -34,6 +34,12 @@ inline constexpr SupportedBuild kRoadRage{
     {"always.rcf", "fe1.rcf", "fe2.rcf", "fe3.rcf", "ingame.rcf", "loading.rcf", "nis.rcf", "stechng.rcf"},
 };
 
+inline constexpr SupportedBuild kRoadRageE3{
+    "The Simpsons: Road Rage (E3 Alpha)", "The Simpsons: Road Rage", "E3 Alpha", 0, 989661404u,
+    "roadrage-e3", "875fdd3a918263bec480ed9cf8d6a677377b2acfce9b927077f0834767f9ac6b", false, {"art", "gui", "sound"}, {},
+    {"traffic.cfg", "trip.cfg"},
+};
+
 inline constexpr SupportedBuild kCrashTagTeamRacing{
     "Crash Tag Team Racing (USA)", "Crash Tag Team Racing", "VU-065", 0x56550041u, 1124407854u,
     "crash-tag-team-racing", "5d3959120fbe079e12e0fdcb9afbaddcc9284af2a9102dd474bf6d6fa46c8578", false, {"art", "common", "sound"},
@@ -69,6 +75,7 @@ inline constexpr bool is_hit_and_run(const SupportedBuild& build) { return build
 
 inline constexpr std::array kGameBuilds{
     &kRoadRage,
+    &kRoadRageE3,
     // The title and region labels describe the copies used to establish the profiles.
     &kCrashTagTeamRacing,
     &kDarkSummit,

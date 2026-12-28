@@ -41,6 +41,8 @@
 #include "host.hpp"
 #include "hit_and_run_build.hpp"
 #include "hit_and_run_usa_build.hpp"
+#include "roadrage_e3.hpp"
+#include "roadrage_e3_renderer.hpp"
 #include "xapi_startup.hpp"
 #include "input.hpp"
 #include "sched.hpp"
@@ -85,6 +87,79 @@ extern const char qilin_runner_game[];
 
 namespace {
 
+constexpr uint32_t kAlphaMixBytes = 0x12C0;
+constexpr uint32_t kAlphaMixFrames = kAlphaMixBytes / (2 * sizeof(int16_t));
+
+struct AlphaAudio {
+    std::unique_ptr<audio::WavWriter> wav;
+    platform::AudioOut* output = nullptr;
+    uint32_t device = 0;
+    uint32_t vtable = 0;
+    uint32_t destination = 0;
+    host::clock::Clock::time_point deadline{};
+    bool mixing = false;
+    bool reported_pcm = false;
+};
+
+AlphaAudio alpha_mix;
+
+void pump_alpha_mix(rt::Context& guest) {
+    if (!alpha_mix.device || alpha_mix.mixing || !host::sched::on_main_thread()) return;
+    const auto now = host::clock::now();
+    if (now < alpha_mix.deadline) return;
+    const rt::Mem mem{guest.mem, guest.mem_size};
+    const uint32_t device = alpha_mix.device;
+    if (rt::ld32(mem, device, 0) != alpha_mix.vtable) {
+        alpha_mix.device = 0;
+        return;
+    }
+    const uint32_t pcm = alpha_mix.destination;
+    // The interrupt callback normally hands this thiscall mixer a stereo PCM
+    // destination in the AC'97 ring. Keep that destination distinct from the
+    // guest mixer's internal accumulation buffer.
+    constexpr auto block_time = std::chrono::milliseconds(25);
+    constexpr int max_blocks = 4;
+    alpha_mix.deadline = std::max(alpha_mix.deadline, now - (max_blocks - 1) * block_time);
+    alpha_mix.mixing = true;
+    while (alpha_mix.deadline <= now) {
+        alpha_mix.deadline += block_time;
+        rt::Context mix = guest;
+        mix.ecx = device;
+        host::call_guest(mix, roadrage_e3::kDirectSoundMix, {pcm, kAlphaMixBytes});
+        if (!alpha_mix.wav && !alpha_mix.output) continue;
+        std::array<float, 2 * kAlphaMixFrames> samples;
+        bool nonzero = false;
+        for (uint32_t i = 0; i < samples.size(); ++i) {
+            const auto sample = static_cast<int16_t>(rt::ld16(mem, pcm + i * 2, 0));
+            samples[i] = float(sample) / 32768.0f;
+            nonzero |= sample != 0;
+        }
+        if (nonzero && !alpha_mix.reported_pcm) {
+            alpha_mix.reported_pcm = true;
+            qilin::log_out("qilin_run: Alpha DirectSound produced non-silent stereo PCM\n");
+        }
+        if (alpha_mix.wav && !alpha_mix.wav->write(samples.data(), kAlphaMixFrames)) {
+            qilin::log_error("qilin: Alpha audio capture: %s\n", alpha_mix.wav->error().c_str());
+            alpha_mix.wav.reset();
+        }
+        if (alpha_mix.output) alpha_mix.output->push(samples.data(), kAlphaMixFrames);
+    }
+    alpha_mix.mixing = false;
+}
+
+void configure_alpha_audio(const std::string& path, platform::AudioOut* output) {
+    alpha_mix.output = output;
+    if (!path.empty()) {
+        alpha_mix.wav = std::make_unique<audio::WavWriter>(path);
+        if (!alpha_mix.wav->ok()) {
+            qilin::log_error("qilin: %s: %s\n", path.c_str(), alpha_mix.wav->error().c_str());
+            alpha_mix.wav.reset();
+        }
+    }
+    // Keep guest playback moving in muted and headless runs as well.
+    host::add_idle_hook(pump_alpha_mix);
+}
+
 constexpr const SupportedBuild* selected_build() {
     for (const auto* build : kGameBuilds)
         if (build->key == QILIN_RUNNER_KEY) return build;
@@ -106,6 +181,9 @@ struct RunnerProfile {
 };
 
 constexpr RunnerProfile kRunnerProfiles[] = {
+    {kRoadRageE3, host::register_roadrage_e3_d3d, host::configure_roadrage_e3_renderer,
+     host::register_roadrage_e3_input, configure_alpha_audio,
+     0, nullptr, roadrage_e3::kOutputDebugString},
     {kDarkSummit, host::register_dark_summit_natives, host::register_dark_summit_d3d,
      host::register_dark_summit_xinput, host::register_dark_summit_dsound},
     {kCrashTagTeamRacing, host::register_crash_tag_team_racing_natives, host::register_crash_tag_team_racing_d3d,
@@ -204,6 +282,32 @@ uint32_t tls_size(const rt::Mem& m, uint32_t dir) {
     return ((ld(dir + 16) - ld(dir) + ld(dir + 4) + 15) & ~15u) + 4;
 }
 
+void alpha_debug_print(rt::Context& c) {
+    const rt::Mem m{c.mem, c.mem_size};
+    const uint32_t format = host::arg(c, 0);
+    std::string message;
+    if (format) {
+        for (uint32_t i = 0; i < 512; ++i) {
+            const uint8_t ch = rt::ld8(m, format + i, 0);
+            if (!ch) break;
+            message.push_back(static_cast<char>(ch));
+        }
+    }
+    qilin::log_out("qilin_run: Alpha DbgPrint format: %s\n", message.c_str());
+    host::ret(c, 0, 0);  // variadic, caller removes the arguments
+}
+
+void alpha_startup_query(rt::Context& c) {
+    const rt::Mem m{c.mem, c.mem_size};
+    const uint32_t target = host::alpha_kernel_addr(roadrage_e3::kStartupQuery);
+    if (rt::ld32(m, c.esp, 0) != roadrage_e3::kStartupQueryReturn)
+        rt::trap(target, "unidentified Alpha kernel query outside the E3 startup call site");
+    // The E3 startup stores this no-argument query's result in a global
+    // with no observed reader. Report the provisional result in the log.
+    qilin::log_out("qilin_run: Alpha startup query ordinal 327 returns a provisional zero at this call site\n");
+    host::ret(c, 0, 0);
+}
+
 // Said in the log, and in a box where there's a screen: the player started
 // the game from an icon and sees no log.
 void tell_player(const std::string& text, bool headless) {
@@ -279,7 +383,8 @@ int main(int argc, char** argv) {
     host::D3dConfig d3d;
     std::string dump_audio;
     uint32_t audio_channels = 0;  // the device's own
-    uint32_t ram_mb = host::kRetailRamMb;
+    const uint32_t default_ram_mb = kRunnerBuild.key == kRoadRageE3.key ? 128u : host::kRetailRamMb;
+    uint32_t ram_mb = default_ram_mb;
     bool options = true;
     std::vector<std::string_view> given;  // the options seen, each allowed once
     std::array<bool, 4> pressed{};        // the ports a --press script was given for
@@ -402,7 +507,7 @@ int main(int argc, char** argv) {
                      "                 [--headless] [--fullscreen] [--dump-frames DIR [--dump-every N]] [--frames N] [--press SCRIPT]\n"
                      "                 [--press-port N SCRIPT] [--prepare-shaders DIR] [--virtual-time] [--gpu N] [--any-build] [--] <game>\n"
                      "  <game>           an extracted disc's folder, or its default.xbe\n"
-                     "  --ram-mb N       guest RAM in MB (%u by default, as the retail Xbox)\n"
+                     "  --ram-mb N       guest RAM in MB (%u by default)\n"
                      "  --game-dir DIR   the extracted disc (default: default.xbe's directory)\n"
                      "  --data-dir DIR   the hard disk: saves and caches (default: %s)\n"
                      "  --dump-audio FILE.wav  write everything the mixer plays there\n"
@@ -420,7 +525,7 @@ int main(int argc, char** argv) {
                      "                   every time, however fast the host (for --press scripts; no sound device)\n"
                      "  --gpu N          the Vulkan device to draw with, by index (default: the best)\n"
                      "  --any-build      allow other XBEs in the Road Rage developer runner\n",
-                     host::kRetailRamMb, qilin::utf8_path(runner_data_folder()).c_str());
+                     default_ram_mb, qilin::utf8_path(runner_data_folder()).c_str());
         return 2;
     }
     // The executable, and that it is the one the lifted code was made from.
@@ -558,6 +663,11 @@ int main(int argc, char** argv) {
         return 2;
     }
     const Xbe& xbe = *loaded;
+    const bool alpha = xbe.kind == "alpha";
+    if (alpha && kRunnerBuild.key != kRoadRageE3.key) {
+        qilin::log_error("qilin_run: Alpha XE requires the roadrage_e3 runner\n");
+        return 2;
+    }
     // What the lift found in this build: its XDK symbols and the addresses
     // the runtime hooks or calls by name (gen/build.cpp), before anything
     // registers by them.
@@ -596,7 +706,7 @@ int main(int argc, char** argv) {
     const rt::Mem m{c.mem, c.mem_size};
     // Sections not marked preload stay unloaded until XeLoadSection, as the
     // kernel's loader leaves them: keep their file data and clear their memory.
-    {
+    if (!alpha) {
         std::vector<host::DemandSection> demand;
         const uint32_t headers = xbe.u32(xbe.base + 0x120);
         for (size_t i = 0; i < xbe.sections.size(); ++i) {
@@ -620,14 +730,33 @@ int main(int argc, char** argv) {
     uint32_t data_slot = mm.kernel_data();
     for (size_t i = 0; i < xbe.kernel_imports.size(); ++i) {
         const uint32_t ordinal = xbe.kernel_imports[i];
-        const host::KernelExport* e = host::kernel_export(ordinal);
         const uint32_t slot = xbe.kthunk + 4 * uint32_t(i);
+        // Alpha kernel exports use their own ordinal table. Keep unresolved
+        // imports diagnosable instead of dispatching into an unrelated service.
+        if (alpha && ordinal == roadrage_e3::kKernelBuildNumber) {
+            // XAPI reads the Alpha build number out of bits 8..23.
+            rt::st32(m, data_slot, 3521u << 8, 0);
+            rt::st32(m, slot, data_slot, 0);
+            data_slot += 256;
+            continue;
+        }
+        uint32_t bound = ordinal;
+        if (alpha) {
+            const auto alias = std::ranges::find(roadrage_e3::kKernelAliases, ordinal, &roadrage_e3::KernelAlias::alpha);
+            if (alias == roadrage_e3::kKernelAliases.end()) {
+                const uint32_t target = host::alpha_kernel_addr(ordinal);
+                rt::st32(m, slot, target, 0);
+                continue;
+            }
+            bound = alias->retail;
+        }
+        const host::KernelExport* e = host::kernel_export(bound);
         if (e && e->data) {
             rt::st32(m, slot, data_slot, 0);
-            host::init_kernel_data(c, ordinal, data_slot);
+            host::init_kernel_data(c, bound, data_slot);
             data_slot += 256;
         } else {
-            rt::st32(m, slot, host::kernel_addr(ordinal), 0);
+            rt::st32(m, slot, host::kernel_addr(bound), 0);
         }
     }
     // Read-only data (.rdata with the thunks just filled, DOLBY): read-only
@@ -661,6 +790,79 @@ int main(int argc, char** argv) {
     host::virtual_memory().init(c.mem, mm.ram_size, rt::kVirtualLimit, true);
 
     host::register_kernel();
+    if (alpha) {
+        host::register_hle(host::alpha_kernel_addr(roadrage_e3::kDebugPrint), "Alpha DbgPrint", alpha_debug_print);
+        host::register_hle(host::alpha_kernel_addr(roadrage_e3::kStartupQuery), "Alpha startup query", alpha_startup_query);
+        host::register_roadrage_e3_timer();
+        host::register_hle(roadrage_e3::kDirectSoundInitialize, "Alpha DirectSound headless device initialization", [](rt::Context& guest) {
+            // The original device creates the same software mix state before
+            // arming the AC'97 channels and their interrupt-driven mixer.
+            const uint32_t device = host::arg(guest, 0);
+            host::call_guest(guest, roadrage_e3::kDirectSoundSetMixFormat, {device, 0x0050CA24, kAlphaMixBytes});
+            if (!(guest.eax & 0x80000000u)) {
+                if (!alpha_mix.destination)
+                    alpha_mix.destination = host::contiguous(kAlphaMixBytes, 0, 0x03FFAFFF, 0, 4);
+                if (alpha_mix.destination) {
+                    alpha_mix.device = device;
+                    alpha_mix.vtable = rt::ld32({guest.mem, guest.mem_size}, device, 0);
+                    alpha_mix.deadline = host::clock::now();
+                    if (alpha_mix.output) alpha_mix.output->prime();
+                    qilin::log_out("qilin_run: Alpha DirectSound initialized its 48 kHz stereo software mixer\n");
+                } else {
+                    qilin::log_error("qilin: Alpha DirectSound could not allocate a PCM mix buffer\n");
+                }
+            }
+            host::ret(guest, guest.eax, 4);
+        });
+        // The CRT intrinsics consume and return one value in ST(0).
+        host::register_hle(roadrage_e3::kCiAcos, "Alpha CRT _CIacos", [](rt::Context& guest) {
+            double& top = guest.st[guest.ftop & 7u];
+            top = std::acos(top);
+            host::ret(guest, guest.eax, 0);
+        });
+        host::register_hle(roadrage_e3::kCiAsin, "Alpha CRT _CIasin", [](rt::Context& guest) {
+            double& top = guest.st[guest.ftop & 7u];
+            top = std::asin(top);
+            host::ret(guest, guest.eax, 0);
+        });
+        host::register_hle(roadrage_e3::kCiPow, "Alpha CRT _CIpow", [](rt::Context& guest) {
+            const double exponent = guest.st[guest.ftop & 7u];
+            guest.ftop = (guest.ftop + 1u) & 7u;
+            guest.ftag >>= 1;
+            double& base = guest.st[guest.ftop];
+            base = std::pow(base, exponent);
+            host::ret(guest, guest.eax, 0);
+        });
+        host::register_hle(roadrage_e3::kSqrt, "Alpha CRT sqrt", [](rt::Context& guest) {
+            const uint64_t bits = uint64_t(host::arg(guest, 1)) << 32 | host::arg(guest, 0);
+            guest.ftop = (guest.ftop - 1u) & 7u;
+            guest.ftag = ((guest.ftag << 1) & 255u) | 1u;
+            guest.st[guest.ftop] = rt::fsqrt(guest.fpcw, rt::fld64(bits));
+            host::ret(guest, guest.eax, 0);
+        });
+        host::register_hle(roadrage_e3::kCreateTimerList, "Alpha Rad timer-list factory", [](rt::Context& guest) {
+            const rt::Mem mem{guest.mem, guest.mem_size};
+            const uint32_t output = host::arg(guest, 0);
+            uint32_t capacity = host::arg(guest, 1);
+            const uint32_t allocator = host::arg(guest, 2);
+            // The E3 sound system loads more clip players than its original
+            // 64 timer slots. Keep the other Rad timer pools at their guest sizes.
+            if (rt::ld32(mem, guest.esp, 0) == roadrage_e3::kSoundTimerListReturn && capacity == 64)
+                capacity = 256;
+            host::call_guest(guest, roadrage_e3::kAllocateRadObject, {0x1C, allocator});
+            if (guest.eax) {
+                guest.ecx = guest.eax;
+                host::call_guest(guest, roadrage_e3::kInitializeTimerList, {capacity, allocator});
+            }
+            rt::st32(mem, output, guest.eax, 0);
+            host::ret(guest, guest.eax, 0);
+        });
+        host::register_hle(roadrage_e3::kXNetStartup, "Alpha XNetStartup (offline)", [](rt::Context& guest) {
+            // Leave XNET uninitialized so the lifted socket APIs return the
+            // SDK's own system-not-ready error without opening a host socket.
+            host::ret(guest, 10091, 8);  // WSASYSNOTREADY
+        });
+    }
     if (!shader_disk && !claim_data_folder(player_data, headless)) return 5;
     // A run the player looks at (not a test's or the shaders' preparation).
     const bool played = !headless && !shader_disk && !d3d.max_frames;
@@ -729,7 +931,7 @@ int main(int argc, char** argv) {
         static std::unique_ptr<platform::AudioOut> runner_sound;
         if (!headless && !mute) {
             runner_sound = std::make_unique<platform::AudioOut>();
-            runner_sound->start(audio::kOutputRate, audio_channels, settings.sound_device);
+            runner_sound->start(audio::kOutputRate, alpha ? 2 : audio_channels, settings.sound_device);
         }
         host::set_audio_surround(runner_sound && runner_sound->channels() == 6);
         if (profile->startup) host::register_hle(profile->startup, "XAPI flat startup", profile->startup_handler);
@@ -840,6 +1042,17 @@ int main(int argc, char** argv) {
     c.fpcw = 0x027F;
     host::sched::init_main(c, mm.kthread(), host::call_guest);
     c.esp = (mm.stack_top() - tls) & ~15u;
+    if (alpha) {
+        // The Alpha loader passes XAPI a context with pointers to the XE
+        // header and its image descriptor. Retail startup has no argument.
+        const uint32_t header = mm.kernel_data() + 0xe000;
+        const uint32_t launch_context = header + kAlphaXeHeaderSize;
+        std::memcpy(ram.get() + header, file->data(), kAlphaXeHeaderSize);
+        rt::st32(m, launch_context + 8, header, 0);
+        rt::st32(m, launch_context + 12, header + 0x60, 0);
+        rt::st32(m, launch_context + 0x20, header + 0x98, 0);
+        push(c, launch_context);
+    }
     push(c, host::kReturnSentinel);
     host::set_current(&c);
 

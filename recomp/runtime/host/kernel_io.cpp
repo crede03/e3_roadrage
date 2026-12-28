@@ -44,6 +44,7 @@
 #include "disc_order.hpp"
 #include "earlier_saves.hpp"
 #include "host.hpp"
+#include "roadrage_e3_renderer.hpp"
 #include "file_io.hpp"
 #include "held_save.hpp"
 #include "file_store.hpp"
@@ -1387,6 +1388,15 @@ void raw_transfer(rt::Context& c, Handle& h, bool write, const char* fn) {
     uint8_t* p = c.mem + buf;
     uint32_t status = kSuccess;
     if (d.partition == 0) {
+        // Alpha XAPI starts a whole-disk format with a FATX boot sector.
+        // This device only stores configuration sectors. Report the device
+        // error before any part of that format reaches the configuration file.
+        if (write && off == 0 && len >= 8 && std::memcmp(p + 4, "FATX", 4) == 0) {
+            qilin::log_out("qilin_run: Alpha FATX whole-disk format is unavailable on the virtual disk\n");
+            io_status(c, iosb, kInvalidDeviceRequest, 0);
+            ret(c, kInvalidDeviceRequest, 32);
+            return;
+        }
         if (off > kConfigArea || len > kConfigArea - off)  // (off + len could wrap)
             unmodelled(fn, strf("raw access to the whole disk past its configuration area (offset %#llx)", (unsigned long long)off));
         std::error_code ec;
@@ -1630,8 +1640,19 @@ void transfer(rt::Context& c, bool write, const char* fn) {
                                      utf8_path(h->host.filename()).c_str(), double(ns) / 1e6);
         }
     }
+    static const bool trace_files = [] {
+        const char* v = std::getenv("QILIN_TRACE_HLE");
+        return v && std::string_view(v) == "files";
+    }();
+    if (trace_files)
+        qilin::log_error(" [%s, %u bytes at %llu]", h->object.c_str(), done, static_cast<unsigned long long>(off));
     if (!write && h->device->partition == 1 && (status == kSuccess || status == kEndOfFile)) saves::unread_saves().read(h->host);
-    if (status == kSuccess) h->position = off + done;
+    if (status == kSuccess) {
+        h->position = off + done;
+        if (!write && done && h->object == "\\Device\\CdRom0\\art\\nis\\fshomer.p3d" &&
+            h->position == open_size(*h))
+            note_roadrage_e3_homer_loaded();
+    }
     io_status(c, iosb, status, done);
     if (event_object) sched::set_event(event_object, 1);  // the disc's and the hard disk's increment
     if (apc && !failed_at_once(status)) sched::queue_apc_self(apc, apc_context, iosb, 0);

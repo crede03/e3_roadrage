@@ -397,6 +397,7 @@ int xdk_ret_bytes(std::string_view name) {
 }
 
 std::string describe(uint32_t a) {
+    if ((a & 0xffff0000u) == alpha_kernel_addr(0)) return strf("Alpha kernel ordinal %u", a & 0xffffu);
     if (a >= 0x80000000u && a < 0x80001000u) {
         const KernelExport* e = kernel_export(a & 0xFFFu);
         return e ? strf("kernel %s (ordinal %u)", e->name, unsigned(e->ordinal)) : strf("kernel ordinal %u", a & 0xFFFu);
@@ -414,12 +415,19 @@ namespace qilin::rt {
 
 namespace {
 // QILIN_TRACE_HLE=1 logs every replacement call: caller, arguments, result.
-bool trace_hle() {
-    static const bool trace = [] {
+// QILIN_TRACE_HLE=files keeps file I/O visible during asset loading.
+bool trace_hle(const char* hle_name) {
+    enum class Trace { Off, All, Files };
+    static const Trace trace = [] {
         const char* v = std::getenv("QILIN_TRACE_HLE");
-        return v && *v && *v != '0';
+        if (!v || !*v || *v == '0') return Trace::Off;
+        return std::string_view(v) == "files" ? Trace::Files : Trace::All;
     }();
-    return trace;
+    if (trace != Trace::Files) return trace == Trace::All;
+    const std::string_view name = hle_name;
+    return name == "NtCreateFile" || name == "NtOpenFile" ||
+           name == "NtReadFile" || name == "NtWriteFile" ||
+           name == "NtQueryFullAttributesFile" || name == "NtClose";
 }
 }  // namespace
 
@@ -441,7 +449,7 @@ void call_unlifted(Context& c, uint32_t target) {
         if (const auto it = r.find(target); it != r.end()) hle = &it->second, slot = {target, hle};
     }
     if (hle) {
-        if (trace_hle()) [[unlikely]] {
+        if (trace_hle(hle->name)) [[unlikely]] {
             const Mem m{c.mem, c.mem_size};
             qilin::log_error("hle %08X %s(%08X %08X %08X %08X %08X %08X)", ld32(m, c.esp, 0), hle->name,
                          host::arg(c, 0), host::arg(c, 1), host::arg(c, 2), host::arg(c, 3), host::arg(c, 4), host::arg(c, 5));

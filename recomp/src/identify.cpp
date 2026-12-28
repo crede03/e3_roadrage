@@ -272,12 +272,13 @@ Identity identify_xbe(std::span<const uint8_t> bytes, std::string_view missing, 
     }
     const XbeCertificate& cert = xbe->cert;
     Identity i = answer(0, "");
-    i.id = product_id(cert.title_id);
-    i.version = std::to_string(cert.version);
+    const bool alpha = xbe->kind == "alpha";
+    i.id = alpha ? "E3 Alpha" : product_id(cert.title_id);
+    if (!alpha) i.version = std::to_string(cert.version);
     const std::string region = region_text(cert.region);
     const std::string name = cert.title_name.empty() ? "an Xbox game" : cert.title_name;
     i.title = cert.title_name.empty() ? std::string() : region.empty() ? cert.title_name : cert.title_name + " (" + region + ")";
-    if (cert.title_id != build.title_id) {
+    if (alpha != (build.key == kRoadRageE3.key) || cert.title_id != build.title_id) {
         i.code = 3;
         i.ok = false;
         if (any_game) {
@@ -390,10 +391,11 @@ const SupportedBuild& detect_build(const std::vector<uint8_t>& bytes) {
     if (const SupportedBuild* build = find_game_hash(sha256_hex(bytes))) return *build;
     if (const auto xbe = Xbe::parse(bytes)) {
         // Releases of one game share its title ID: the one built at that time, else the game's first.
+        if (xbe->kind == "alpha") return kRoadRageE3;
         for (const SupportedBuild* candidate : kGameBuilds)
-            if (candidate->title_id == xbe->cert.title_id && candidate->timestamp == xbe->timestamp) return *candidate;
+            if (candidate != &kRoadRageE3 && candidate->title_id == xbe->cert.title_id && candidate->timestamp == xbe->timestamp) return *candidate;
         for (const SupportedBuild* candidate : kGameBuilds)
-            if (candidate->title_id == xbe->cert.title_id) return *candidate;
+            if (candidate != &kRoadRageE3 && candidate->title_id == xbe->cert.title_id) return *candidate;
     }
     return kRoadRage;
 }

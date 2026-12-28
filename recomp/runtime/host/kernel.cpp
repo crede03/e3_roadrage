@@ -18,6 +18,7 @@
 
 #include "clock.hpp"
 #include "host.hpp"
+#include "roadrage_e3.hpp"
 #include "sched.hpp"
 #include "strf.hpp"
 #include "time.hpp"
@@ -1022,7 +1023,7 @@ uint64_t performance_counter_ticks(std::chrono::nanoseconds work = {}) {
     const uint64_t t = tsc_now(work);
     return t / kTscHz * kPerformanceHz + t % kTscHz * kPerformanceHz / kTscHz;
 }
-void ke_query_performance_counter(rt::Context& c) {
+uint64_t query_performance_counter() {
     const bool virt = clock::is_virtual();
     uint64_t n = performance_counter_ticks(virt ? kPerformanceCounterCost : std::chrono::nanoseconds{});
     if (!virt) {
@@ -1034,8 +1035,20 @@ void ke_query_performance_counter(rt::Context& c) {
         }
         previous = n;
     }
-    c.edx = uint32_t(n >> 32);
-    ret(c, uint32_t(n), 0);
+    return n;
+}
+void ke_query_performance_counter(rt::Context& c) {
+    const uint64_t ticks = query_performance_counter();
+    c.edx = uint32_t(ticks >> 32);
+    ret(c, uint32_t(ticks), 0);
+}
+void alpha_query_performance_counter(rt::Context& c) {
+    // Alpha XAPI uses the same export for both queries. ECX is caller-saved,
+    // the frequency is written through an optional pointer, and ret pops it.
+    if (const uint32_t frequency = arg(c, 0)) rt::st64(mem(c), frequency, kPerformanceHz, 0);
+    const uint64_t ticks = query_performance_counter();
+    c.edx = uint32_t(ticks >> 32);
+    ret(c, uint32_t(ticks), 4);
 }
 void ke_query_performance_frequency(rt::Context& c) {
     c.edx = 0;
@@ -1297,6 +1310,13 @@ void register_kernel() {
     }
     register_kernel_crypto();
     sched::register_kernel_sched();
+}
+
+void register_roadrage_e3_timer() {
+    register_hle(alpha_kernel_addr(roadrage_e3::kPerformanceCounter), "Alpha KeQueryPerformanceCounter", alpha_query_performance_counter);
+    register_hle(alpha_kernel_addr(roadrage_e3::kTickCount), "Alpha GetTickCount", [](rt::Context& c) {
+        ret(c, static_cast<uint32_t>(query_performance_counter() / (kPerformanceHz / 1000)), 0);
+    });
 }
 
 // ---------------------------------------------------------------- KPCR

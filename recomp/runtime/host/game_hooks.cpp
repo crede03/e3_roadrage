@@ -3,6 +3,9 @@
 // enhancement adjusts what the game's code passes or computed. Each is added
 // from a reading of this game's code (docs/runtime.md).
 #include "host.hpp"
+#include "log.hpp"
+#include "roadrage_e3.hpp"
+#include "roadrage_e3_renderer.hpp"
 #include "car_steps.hpp"
 #include "frame_share.hpp"
 #include "clock.hpp"
@@ -816,6 +819,10 @@ namespace qilin::rt {
 
 void after_return(Context& c, uint32_t fn) {
     switch (fn) {
+        case roadrage_e3::kCharacterLocked:
+        case roadrage_e3::kPlayerVehicleMeshName:
+        case roadrage_e3::kLocationMessage:
+        case roadrage_e3::kResolveContact: return host::roadrage_e3_cheat_after(c, fn);
         case hit_and_run::kCameraSetFov:
         case hit_and_run_usa::kCameraSetFov: return host::hit_and_run_projection_finished(c);
         case hit_and_run::kCameraApply:
@@ -882,6 +889,13 @@ void after_return(Context& c, uint32_t fn) {
 
 void before_entry(Context& c, uint32_t fn) {
     switch (fn) {
+        case roadrage_e3::kRaceTimerTick:
+        case roadrage_e3::kLocationEnter:
+        case roadrage_e3::kLocationMessage:
+        case roadrage_e3::kResolveContact: return host::roadrage_e3_cheat_before(c, fn);
+        case roadrage_e3::kTitleMain:
+            qilin::log_out("qilin_run: entered E3 title main at %08X\n", fn);
+            return;
         case crash_tag_team_racing::kSwitchToFiber:
         case scarface::kSwitchToFiber: return host::guest_fibers::before_switch(c, fn);
         case crash_tag_team_racing::kDeleteFiber:

@@ -64,6 +64,7 @@
 #include "crash_tag_team_racing.hpp"
 #include "hit_and_run.hpp"
 #include "hit_and_run_usa.hpp"
+#include "roadrage_e3.hpp"
 #include "scarface.hpp"
 #include "json.hpp"
 #include "lifter.hpp"
@@ -91,6 +92,15 @@ const std::vector<T>& only_supported(const std::vector<T>& v) {
     return is_road_rage() ? v : none;
 }
 const std::vector<Range>& libraries() {
+    if (g_build == &kRoadRageE3) {
+        static const std::vector<Range> alpha_libraries{
+            {0x004FD9E0, 0x0050CB60},  // DSOUND
+            {0x0050CB60, 0x00515EE0},  // XNET
+            {0x00515EE0, 0x00534000},  // D3D
+            {0x00534000, 0x00534FA0},  // XGRPH
+        };
+        return alpha_libraries;
+    }
     if (g_build == &kDarkSummit) return dark_summit::kLibraries;
     if (g_build == &kHitAndRun) return hit_and_run::kLibraries;
     if (g_build == &kHitAndRunUsa) return hit_and_run_usa::kLibraries;
@@ -108,6 +118,30 @@ std::string_view bink_data_section() {
     return {};
 }
 const std::vector<Replaced>& natives() {
+    if (g_build == &kRoadRageE3) {
+        static const std::vector<Replaced> alpha_natives{
+            {roadrage_e3::kD3dInitializeDevice, "Alpha headless command and framebuffer setup"},
+            {roadrage_e3::kD3dSubmitCommands, "Alpha D3D headless command submission"},
+            {roadrage_e3::kD3dWaitForCommands, "Alpha D3D headless command wait"},
+            {roadrage_e3::kDirectSoundInitialize, "Alpha DirectSound headless device initialization"},
+            {roadrage_e3::kCiAcos, "Alpha CRT _CIacos"},
+            {roadrage_e3::kCiAsin, "Alpha CRT _CIasin"},
+            {roadrage_e3::kCiPow, "Alpha CRT _CIpow"},
+            {roadrage_e3::kSqrt, "Alpha CRT sqrt"},
+            {roadrage_e3::kCreateTimerList, "Alpha Rad timer-list factory"},
+            {roadrage_e3::kOutputDebugString, "Alpha XAPI OutputDebugStringA"},
+            {roadrage_e3::kD3dProgramTile, "Alpha GPU tile programming"},
+            {roadrage_e3::kD3dUnprogramTile, "Alpha GPU tile removal"},
+            {roadrage_e3::kXNetStartup, "offline Alpha network adapter"},
+            {roadrage_e3::kXInitDevices, "Alpha input initialization without USB hardware"},
+            {roadrage_e3::kXGetDevices, "Alpha input device snapshot"},
+            {roadrage_e3::kXInputOpen, "Alpha controller handle"},
+            {roadrage_e3::kXInputClose, "Alpha controller handle close"},
+            {roadrage_e3::kXInputGetState, "Alpha controller report"},
+            {roadrage_e3::kXInputSetState, "Alpha controller feedback"},
+        };
+        return alpha_natives;
+    }
     if (g_build == &kDarkSummit) return dark_summit::kNative;
     if (g_build == &kHitAndRun) return hit_and_run::kNative;
     if (g_build == &kHitAndRunUsa) return hit_and_run_usa::kNative;
@@ -120,6 +154,7 @@ const std::vector<Replaced>& replaced_functions() {
     return only_supported(game::kReplaced);
 }
 const std::vector<uint32_t>& profile_roots() {
+    if (g_build == &kRoadRageE3) return roadrage_e3::kStartupRoots;
     if (g_build == &kDarkSummit) return dark_summit::kLiftedLibraryFunctions;
     if (g_build == &kCrashTagTeamRacing) return crash_tag_team_racing::kLiftedLibraryFunctions;
     if (g_build == &kHitAndRun) return hit_and_run::kStartupRoots;
@@ -138,6 +173,15 @@ const std::vector<Range>& lifted_regions() { return only_supported(game::kLifted
 
 Conventions conventions() {
     if (is_road_rage()) return game::conventions();
+    if (g_build == &kRoadRageE3) {
+        Conventions c;
+        c.stack_glue = {roadrage_e3::kSehProlog, roadrage_e3::kSehEpilog};
+        c.before_entry = {roadrage_e3::kTitleMain, roadrage_e3::kRaceTimerTick, roadrage_e3::kLocationEnter,
+                          roadrage_e3::kLocationMessage, roadrage_e3::kResolveContact};
+        c.after_return = {roadrage_e3::kCharacterLocked, roadrage_e3::kPlayerVehicleMeshName,
+                          roadrage_e3::kLocationMessage, roadrage_e3::kResolveContact};
+        return c;
+    }
     if (g_build == &kDarkSummit) return dark_summit::conventions();
     if (g_build == &kHitAndRun) return hit_and_run::conventions();
     if (g_build == &kHitAndRunUsa) return hit_and_run_usa::conventions();
@@ -155,6 +199,17 @@ void configure_bink_callbacks(CfgConfig& config, const Range& code, std::string_
 CfgConfig cfg_config(const Xbe& xbe) {
     auto config = game::cfg_config(xbe, is_road_rage());
     if (!is_road_rage()) config.entries = profile_roots();
+    if (g_build == &kRoadRageE3) {
+        const auto add_entries = [&](roadrage_e3::FunctionTable table) {
+            for (uint32_t slot = table.begin; slot < table.end; slot += 4) {
+                const uint32_t entry = xbe.u32(slot);
+                if (xbe.code_section_at(entry)) config.entries.push_back(entry);
+            }
+        };
+        for (const auto& table : roadrage_e3::kInitializerTables) add_entries(table);
+        add_entries(roadrage_e3::kD3dRenderStateHandlers);
+        add_entries(roadrage_e3::kDirectSoundConverters);
+    }
     if (g_build == &kDarkSummit) {
         configure_bink_callbacks(config, dark_summit::kBinkCode, dark_summit::kBinkDataSection);
         config.secondary_entries = dark_summit::kSecondaryEntries;
@@ -496,6 +551,11 @@ std::vector<uint32_t> library_closure(const Xbe& xbe, Decoder& dec, const Cfg& c
     };
     add(xbe.entry);  // qilin_run starts there
     for (uint32_t r : startup_roots()) add(r);
+    if (g_build == &kRoadRageE3) {
+        for (const auto table : {roadrage_e3::kD3dRenderStateHandlers, roadrage_e3::kDirectSoundConverters})
+            for (uint32_t slot = table.begin; slot < table.end; slot += 4)
+                add(xbe.u32(slot));
+    }
     auto refs = [&](const Function& fn) {
         for (uint32_t t : fn.calls) add(t);
         for (uint32_t t : fn.tails) add(t);
@@ -542,7 +602,7 @@ int cmd_lift(const Xbe& xbe, std::span<const uint8_t> file, const game::Selected
             return 3;
         }
         found = std::move(*facts);
-    } else {
+    } else if (xbe.kind != "alpha") {
         found.symbols = scan_xdk_symbols(file);
     }
     // What is lifted whole: the regions the analysis has drawn, or until it has, all of .text.
@@ -850,7 +910,8 @@ int cmd_lift(const Xbe& xbe, std::span<const uint8_t> file, const game::Selected
     if (lib_n) std::println("  {} of them are library functions that lifted code can reach", lib_n);
     std::println("  {} small leaves run inline at {} calls ({} could)", inlined_any.size(), inline_sites, inl.size());
     std::println("  {} functions return with esp moved by a proven amount", pops.size());
-    if (lib_failed) {
+    const bool alpha_boot = g_build == &kRoadRageE3 && !only && !requested_range;
+    if (lib_failed && !alpha_boot) {
         std::println(stderr, "qilin: error: {} reachable library functions don't lift (see failures.txt)", lib_failed);
         return 3;
     }
@@ -868,7 +929,16 @@ int cmd_lift(const Xbe& xbe, std::span<const uint8_t> file, const game::Selected
     for (auto& [w, n] : buckets) rs.emplace_back(n, w);
     std::ranges::sort(rs, std::greater{});
     for (auto& [n, w] : rs | std::views::take(25)) std::println("  {:5}  {}", n, w);
-    if (g_build && !only && !opt(args, "--range") && failures.empty() && std::ranges::binary_search(done, xbe.entry))
+    if (alpha_boot) {
+        if (!std::ranges::binary_search(done, xbe.entry) ||
+            !std::ranges::all_of(roadrage_e3::kStartupRoots, [&](uint32_t a) { return std::ranges::binary_search(done, a); })) {
+            std::println(stderr, "qilin: error: the Alpha boot path has missing entry points (see failures.txt)");
+            return 3;
+        }
+        if (!failures.empty())
+            std::println(stderr, "qilin: E3 headless lift has unresolved functions (see failures.txt). Execution traps if it reaches one.");
+    }
+    if (g_build && !only && !requested_range && (failures.empty() || alpha_boot) && std::ranges::binary_search(done, xbe.entry))
         write_file(build_marker, std::string(g_build->key) + '\n');
     return 0;
 }
@@ -983,6 +1053,10 @@ int run(std::string_view cmd, const std::string& path, std::span<const std::stri
     // Road Rage's build description (build.hpp): by hash, then by certificate.
     const game::SelectedBuild selected = game::select_build(hash, xbe.cert.title_id, xbe.cert.region, xbe.timestamp);
     if (cmd == "xdk-symbols") {
+        if (xbe.kind == "alpha") {
+            std::println(stderr, "qilin: the XDK symbol database does not scan Alpha XE files");
+            return 3;
+        }
         std::print("{}", xdk_symbol_lines(scan_xdk_symbols(file)));
         return 0;
     }
@@ -1043,9 +1117,11 @@ int run(std::string_view cmd, const std::string& path, std::span<const std::stri
         int unknown = 0;
         for (size_t k = 0; k < xbe.kernel_imports.size(); ++k) {
             const uint32_t ord = xbe.kernel_imports[k];
-            const KernelExport* e = kernel_export(ord);
-            if (!e) ++unknown;
-            std::println("{:08x}  {:3}  {}{}", xbe.kthunk + 4 * uint32_t(k), ord, e ? e->name : std::string_view("UNKNOWN ORDINAL"),
+            const bool alpha = xbe.kind == "alpha";
+            const KernelExport* e = alpha ? nullptr : kernel_export(ord);
+            if (!e && !alpha) ++unknown;
+            std::println("{:08x}  {:3}  {}{}", xbe.kthunk + 4 * uint32_t(k), ord,
+                         e ? e->name : std::string_view(alpha ? "Alpha kernel ordinal" : "UNKNOWN ORDINAL"),
                          e && e->data ? "  (data)" : "");
         }
         std::println("{} kernel imports", xbe.kernel_imports.size());

@@ -110,6 +110,37 @@ A linear ARGB texture backed by a caller-owned packed back buffer uses a GPU sna
 
 ## Runtime bring-up
 
+### Road Rage E3 Alpha (12 May 2001)
+
+`roadrage-e3` is a Windows target for the exact XDK 3521 prototype registered in `game_builds.hpp`. The loader maps its `XE` sections at the Alpha guest addresses, reads the kernel import records and TLS directory, and passes the Alpha loader context to the original entry point. The runtime binds confirmed Alpha ordinals to the corresponding host services. Other imports stop with their Alpha ordinal and caller address.
+
+From a configured Visual Studio CMake build, lift your extracted E3 folder and point the runner at the generated directory. Use a dedicated writable data directory outside the disc folder.
+
+```powershell
+$disc = 'C:/path/to/Simpsons Road Rage (E3 build 50%)'
+cmake --build build --config Release --target qilin
+build/Release/qilin.exe identify $disc --json
+build/Release/qilin.exe lift $disc --any-build --out build/e3-gen
+cmake -S . -B build "-DQILIN_ROADRAGE_E3_GEN_DIR=$((Resolve-Path build/e3-gen).Path)"
+cmake --build build --config Release --target roadrage_e3
+$env:QILIN_TRACE_HLE = 'files'
+build/Release/roadrage_e3.exe --headless --press 'ms:12500:start/300,15000:start/300,17500:start/300,20000:start/300' --dump-frames build/e3-frames --dump-every 200 --frames 1200 --data-dir build/e3-data $disc
+```
+
+The file trace reports guest paths, offsets, transferred bytes and return status. Set `QILIN_TRACE_HLE` to `1` for all host bindings. The E3 lift reports unresolved functions in `failures.txt`. One unidentified Alpha query at ordinal 327 returns zero at its single observed startup call site and logs that decision. The virtual disk returns a device error for the prototype's whole-disk FATX format request.
+
+The Windows smoke run uses the real-time clock for the demo's startup timers. The input script presents a connected controller on port 1. The prototype's lifted Direct3D capability query at `00515EF0` copies the original Alpha capability record. The lifted Alpha code allocates and binds its framebuffers, applies the SDK's render-state defaults, and dispatches the original render-state handlers. The host translates the Alpha command stream through Qilin's Vulkan renderer. With `--dump-frames`, the first presented frame with indexed scene draws after the Homer scene load is saved as `homer-intro-first.png`.
+
+Omit `--headless` and the capture and input script arguments to use the window and live controller input. The prototype maps A to accelerate, B to brake and the left stick to steer. The runner calls the Alpha DirectSound software mixer and plays its 48 kHz stereo output in windowed mode. Use `--dump-audio FILE.wav` to capture the guest mix, including in headless or muted runs. The network adapter reports offline. The E3 runner defaults to 128 MB of guest RAM because the Evergreen Terrace load exhausts the contiguous allocations available with 64 MB.
+
+Press **F10** in the windowed runner to open **E3 Cheats**. Unlock the cast and the five maps on the disc, add 30 seconds during a race, freeze or resume the countdown, or toggle no clip for player vehicle contacts. Reopen character or map selection after changing unlocks. The cheats reset when the runner exits. Mountains has no dedicated track file on this disc. The unlocked drivers whose configuration references the missing `familysedan` mesh use the supplied Pink Family Car mesh.
+
+For graphics diagnostics, set `QILIN_E3_MATERIAL_FRAME` to one frame number or a comma-separated pair. The runner logs the selected draws' vertex formats, texture bindings, combiners and framebuffer state. Set `QILIN_E3_GPU_TRACE` to a file path to capture the push buffer and `QILIN_E3_GPU_TRACE_FIRST_SWAP` to start that bounded capture later in a run.
+
+The demo enters its original main function at `00403110` and its file worker opens `config\chars.tdb`, `ctrlmovx.ini`, `ctrlguix.ini`, and `ctrldbgx.ini` from the supplied folder. Alpha kernel ordinal 176 handles `MmQueryStatistics` at `0044F580`. The title reads `gui\frontend.prj` and the screen and page files it references. Its first Pure3D open is `art\nis\fshomer.p3d`, which the file worker reads into guest memory in five transfers totaling 458,466 bytes. The guest runs the chunk loader at `00475AC0`, closes the Pure3D file, and opens the scene's companion sound asset. A timed Start press at the title screen reaches this sequence without waiting for the automatic demo.
+
+The headless gameplay check selects Homer and Evergreen Terrace, accelerates, steers and brakes through scripted controller input, and reaches Game Over. The Alpha profile gives the RadSound timer list 256 slots at the sound system's initial allocation. With 64 slots the headless run reached time-up with a clip player whose timer was null.
+
 ### The Simpsons: Road Rage
 
 The historical full `--trials 8` differential run reported 8 mismatches in 73,914 trials, all from a saved flags byte below the stack in Bink callers `0x196C70` and `0x19ACC0`. A targeted rerun after the harness began supplying the original caller's arithmetic flags to the matching MMX probe call turned all 8 mismatches into bit-for-bit passes. Of the 12 targeted trials, 3 faulted in both emulators and 1 hit the instruction budget. The harness still compares every written byte.

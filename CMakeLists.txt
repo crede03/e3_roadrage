@@ -12,7 +12,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET 10.15 CACHE STRING "oldest macOS the runtime runs on")
 endif()
 # The single source of the version number (see CHANGELOG.md for the scheme).
-project(SimsponsRoadRage--QilinRecomp VERSION 0.9.0 LANGUAGES C CXX)
+project(SimsponsRoadRage--QilinRecomp VERSION 1.0.0 LANGUAGES C CXX)
 
 # ---- Language: C++23 everywhere (recompiler, runtime, generated code) ----
 set(CMAKE_CXX_STANDARD 23)
@@ -578,7 +578,8 @@ endif()
 add_library(qilin_host STATIC recomp/runtime/host/host.cpp recomp/runtime/host/kernel.cpp recomp/runtime/host/kernel_crypto.cpp
                               recomp/runtime/host/sched.cpp recomp/runtime/host/kernel_io.cpp recomp/runtime/host/call_guest.cpp
                               recomp/runtime/host/guest_ram.cpp recomp/runtime/host/crash.cpp recomp/runtime/host/tsc.cpp recomp/runtime/host/clock.cpp recomp/runtime/host/game_native.cpp recomp/runtime/host/xinput.cpp recomp/runtime/host/input_script.cpp recomp/runtime/host/dsound.cpp
-                              recomp/runtime/host/d3d.cpp recomp/runtime/host/aspect.cpp recomp/runtime/host/texture_packs.cpp recomp/runtime/host/png_read.cpp
+                              recomp/runtime/host/d3d.cpp recomp/runtime/host/roadrage_e3_d3d.cpp recomp/runtime/host/roadrage_e3_renderer.cpp
+                              recomp/runtime/host/aspect.cpp recomp/runtime/host/texture_packs.cpp recomp/runtime/host/png_read.cpp
                               recomp/runtime/host/game_hooks.cpp recomp/runtime/host/crash_fibers.cpp
                               recomp/runtime/host/profiler.cpp recomp/runtime/host/precise_wait.cpp recomp/runtime/host/fine_condition.cpp
                               recomp/runtime/host/short_memory.cpp recomp/runtime/host/start_up.cpp)
@@ -685,6 +686,7 @@ function(qilin_bringup_runner target game_key title)
 endfunction()
 
 qilin_bringup_runner(dark_summit dark-summit "Dark Summit")
+qilin_bringup_runner(roadrage_e3 roadrage-e3 "The Simpsons: Road Rage (E3 Alpha)")
 qilin_bringup_runner(crash_tag_team_racing crash-tag-team-racing "Crash Tag Team Racing")
 qilin_bringup_runner(hit_and_run hit-and-run "The Simpsons: Hit & Run")
 qilin_bringup_runner(hit_and_run_usa hit-and-run-usa "The Simpsons: Hit & Run (USA, Japan)")

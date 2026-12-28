@@ -31,6 +31,7 @@
 #include "hit_and_run_usa_build.hpp"
 #include "host.hpp"
 #include "input.hpp"
+#include "roadrage_e3.hpp"
 #include "sched.hpp"
 #include "strf.hpp"
 
@@ -244,6 +245,18 @@ void x_mount_mu(rt::Context& c) {
 void x_unmount_mu(rt::Context& c) { ret(c, kErrorInvalidDrive, 8); }
 
 }  // namespace
+
+void register_roadrage_e3_input(platform::Input* input) {
+    g_input = input;
+    g_gamepad = 0x0057BC40;
+    g_set_last_error = 0x0044F8A2;
+    register_hle(roadrage_e3::kXInitDevices, "Alpha XInitDevices", x_init_devices);
+    register_hle(roadrage_e3::kXGetDevices, "Alpha XGetDevices", x_get_devices);
+    register_hle(roadrage_e3::kXInputOpen, "Alpha XInputOpen", x_input_open);
+    register_hle(roadrage_e3::kXInputClose, "Alpha XInputClose", x_input_close);
+    register_hle(roadrage_e3::kXInputGetState, "Alpha XInputGetState", x_input_get_state);
+    register_hle(roadrage_e3::kXInputSetState, "Alpha XInputSetState", x_input_set_state);
+}
 
 void register_crash_tag_team_racing_xinput(platform::Input* input) {
     // VU-065 uses the same XInput ABI and reads scripted ports in headless mode.

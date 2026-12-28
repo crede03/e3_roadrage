@@ -1200,6 +1200,43 @@ int main(int argc, char** argv) {
     }
 
     {
+        // Small Alpha XE image with one code section and one kernel thunk.
+        constexpr uint32_t base = 0x400000;
+        constexpr size_t imports = 0x98 + 2 * 32 + 0x118;
+        std::vector<uint8_t> xe(0x1040);
+        std::memcpy(xe.data(), "XE", 2);
+        put32(xe, 8, base);
+        put32(xe, 0x30, 3521);
+        put32(xe, 0x52, 0x00020002);
+        put32(xe, 0x56, 1);
+        put32(xe, 0x60, base);
+        put32(xe, 0x78, 0x1000);
+        std::memcpy(xe.data() + 0x98, ".text", 5);
+        put32(xe, 0xa0, base);
+        put32(xe, 0xa4, 0x20);
+        std::memcpy(xe.data() + 0xb8, ".rdata", 6);
+        put32(xe, 0xc0, base + 0x20);
+        put32(xe, 0xc4, 0x20);
+        put32(xe, imports, 1);
+        put32(xe, imports + 4, 0x20);
+        put32(xe, imports + 8, 42);
+        constexpr char names[] = "sample.exe\0xboxkrnl.exe";
+        std::memcpy(xe.data() + imports + 16, names, sizeof(names));
+        xe[0x1000] = 0xc3;
+        put32(xe, 0x1020, 0x8000002a);
+        const auto alpha = Xbe::parse(xe);
+        CHECK(alpha && alpha->kind == "alpha" && alpha->entry == base && alpha->u8(base) == 0xc3);
+        CHECK(alpha && alpha->kthunk == base + 0x20 && alpha->kernel_imports == std::vector<uint32_t>{42});
+        CHECK(alpha && alpha->u32(base + 0x40) == 0 && alpha->image_end() == base + 0x1000);
+        put32(xe, 0x1020, 0x8000002b);
+        const auto mismatch = Xbe::parse(xe);
+        CHECK(!mismatch && mismatch.error().contains("inconsistent Alpha XE kernel import"));
+        xe.resize(0x1020);
+        const auto truncated = Xbe::parse(xe);
+        CHECK(!truncated && truncated.error().contains("truncated Alpha XE section"));
+    }
+
+    {
         // An exclusive end at 4 GiB cannot fit the loader's uint32_t ranges.
         // Keep raw size zero here so the old loader's bug is an acceptance
         // failure rather than an out-of-bounds write in this regression test.

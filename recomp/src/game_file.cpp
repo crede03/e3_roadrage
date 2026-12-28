@@ -61,7 +61,9 @@ namespace {
 bool has_non_xbe_prefix(const fs::path& path) {
     std::ifstream f(path, std::ios::binary);
     char magic[4] = {};
-    return f.read(magic, 4) && std::string_view(magic, 4) != "XBEH";
+    if (!f.read(magic, 4)) return false;
+    const std::string_view prefix(magic, 4);
+    return prefix != "XBEH" && prefix != std::string_view("XE\0\0", 4);
 }
 
 }  // namespace

@@ -100,6 +100,7 @@ std::expected<Xbe, std::string> Xbe::load(const std::string& path) {
 }
 
 std::expected<Xbe, std::string> Xbe::parse(std::span<const uint8_t> d) try {
+    if (d.size() >= 4 && std::memcmp(d.data(), "XE\0\0", 4) == 0) return parse_alpha(d);
     Xbe x;
     Reader r{d};
     if (d.size() < 0x178 || std::memcmp(d.data(), "XBEH", 4) != 0) bad("not an XBE (bad magic)");
@@ -244,6 +245,109 @@ std::expected<Xbe, std::string> Xbe::parse(std::span<const uint8_t> d) try {
     return x;
 } catch (const ParseError& e) {
     return std::unexpected(e.what);
+}
+
+Xbe Xbe::parse_alpha(std::span<const uint8_t> d) {
+    // Layout observed in the XDK 3521 E3 image. The XE headers live before
+    // the on-disk image and are not mapped at its preferred load address.
+    constexpr uint32_t file_image = kAlphaXeHeaderSize;
+    constexpr size_t section_table = 0x98;
+    constexpr size_t section_stride = 32;
+    constexpr size_t import_stride = 16;
+    constexpr size_t before_imports = 0x118;
+    constexpr std::array<std::string_view, 6> executable = {".text", "DSOUND", "XNET", "D3D", "XGRPH", "XPP"};
+    Reader r{d};
+    if (d.size() < file_image) bad("truncated Alpha XE header");
+    if (r.u16(0x30) != 3521)
+        bad("unsupported Alpha XE layout");
+
+    Xbe x;
+    x.kind = "alpha";
+    x.base = r.u32(0x60);
+    x.size_image = r.u32(0x78);
+    x.timestamp = r.u32(0x1c);
+    x.stack_commit = r.u32(0x40);
+    x.heap_reserve = r.u32(0x44);
+    x.heap_commit = r.u32(0x48);
+    x.tls_addr = r.u32(0x4c);
+    const uint32_t entry_rva = r.u32(0x64);
+    if (!x.base || x.base != r.u32(8) || !x.size_image || x.size_image > 64u * 1024 * 1024 ||
+        uint64_t(x.base) + x.size_image >= 0x100000000ull || entry_rva >= x.size_image)
+        bad("invalid Alpha XE image bounds");
+    x.entry = x.base + entry_rva;
+
+    const size_t section_count = r.u16(0x54);
+    const size_t import_count = r.u16(0x56);
+    const size_t imports = section_table + section_count * section_stride + before_imports;
+    const size_t names = imports + import_count * import_stride;
+    if (!section_count || section_count != r.u16(0x52) || !import_count || names >= file_image)
+        bad("invalid Alpha XE section or import count");
+    auto name_at = [&](size_t at, size_t limit) {
+        const auto first = d.begin() + at;
+        const auto last = std::find(first, d.begin() + limit, uint8_t(0));
+        return std::string(first, last);
+    };
+    x.debug_path = name_at(names, file_image);
+    constexpr std::string_view kernel_name = "xboxkrnl.exe";
+    const size_t kernel_name_at = names + x.debug_path.size() + 1;
+    if (kernel_name_at >= file_image || name_at(kernel_name_at, file_image) != kernel_name)
+        bad("unsupported Alpha XE import module");
+
+    x.image_.resize(x.size_image);
+    for (size_t i = 0; i < section_count; ++i) {
+        const size_t o = section_table + i * section_stride;
+        XbeSection s;
+        s.name = name_at(o, o + 8);
+        s.va = r.u32(o + 8);
+        s.vsize = r.u32(o + 12);
+        if (s.name.empty() || !s.vsize || s.va < x.base ||
+            uint64_t(s.va - x.base) + s.vsize > x.size_image ||
+            (!x.sections.empty() && s.va < x.sections.back().end()))
+            bad("invalid Alpha XE section");
+        s.raw = file_image + (s.va - x.base);
+        if (uint64_t(s.raw) + s.vsize > d.size()) bad("truncated Alpha XE section " + s.name);
+        s.rsize = s.vsize;
+        s.code = std::ranges::contains(executable, std::string_view(s.name));
+        s.flags = 2 | (s.code ? 4 : 1);
+        std::memcpy(x.image_.data() + (s.va - x.base), d.data() + s.raw, s.rsize);
+        x.sections.push_back(std::move(s));
+    }
+    x.index_code_sections();
+    if (!x.code_section_at(x.entry)) bad("Alpha XE entry point is outside executable sections");
+    if (x.tls_addr) {
+        const auto* tls = x.section_at(x.tls_addr);
+        if (!tls || tls->end() - x.tls_addr < 24) bad("invalid Alpha XE TLS directory");
+    }
+
+    const uint32_t thunk_rva = r.u32(imports + 4);
+    if (thunk_rva >= x.size_image || thunk_rva % 4) bad("invalid Alpha XE thunk address");
+    x.kthunk = x.base + thunk_rva;
+    const auto* thunks = x.section_at(x.kthunk);
+    if (!thunks || thunks->file_end() - x.kthunk < (import_count + 1) * 4)
+        bad("truncated Alpha XE thunk table");
+    for (size_t i = 0; i < import_count; ++i) {
+        const size_t o = imports + i * import_stride;
+        const uint32_t ordinal = r.u32(o + 8);
+        const uint32_t offset = 4 * static_cast<uint32_t>(i);
+        if (r.u32(o) != 1 || !ordinal || ordinal > 0xffff || r.u32(o + 4) != thunk_rva + offset ||
+            x.u32(x.kthunk + offset) != (0x80000000u | ordinal))
+            bad("inconsistent Alpha XE kernel import");
+        x.kernel_imports.push_back(ordinal);
+    }
+    if (x.u32(x.kthunk + 4 * static_cast<uint32_t>(import_count))) bad("unterminated Alpha XE thunk table");
+
+    const auto lib = std::ranges::find(x.sections, ".XBLD", &XbeSection::name);
+    if (lib != x.sections.end()) {
+        for (uint32_t i = 0; i + 16 <= lib->rsize; i += 16) {
+            const size_t o = lib->raw + i;
+            auto name = name_at(o, o + 8);
+            if (name.empty()) break;
+            const uint16_t flags = r.u16(o + 14);
+            x.libraries.push_back({std::move(name), r.u16(o + 8), r.u16(o + 10), r.u16(o + 12),
+                                   uint16_t(flags & 0x1fff), uint8_t((flags >> 13) & 3), (flags >> 15) != 0});
+        }
+    }
+    return x;
 }
 
 void Xbe::index_code_sections() {

@@ -1,4 +1,4 @@
-// XBE (original Xbox executable) loader.
+// Original Xbox executable loader (XBE and the Alpha XE layout).
 //
 // Parses the image header, certificate, section table, library versions and
 // kernel thunk table, and builds a flat guest memory image (base .. end of the
@@ -13,6 +13,8 @@
 #include <vector>
 
 namespace qilin {
+
+inline constexpr uint32_t kAlphaXeHeaderSize = 0x1000;
 
 // Thrown only for programming errors: reading outside the mapped image.
 struct XbeError : std::runtime_error {
@@ -62,7 +64,7 @@ public:
     static std::expected<Xbe, std::string> parse(std::span<const uint8_t> file);
 
     // Header fields
-    std::string kind;  // "retail" or "debug" (which XOR keys decoded the entry point)
+    std::string kind;  // "retail", "debug", or "alpha"
     uint32_t base = 0, size_headers = 0, size_image = 0, timestamp = 0;
     uint32_t init_flags = 0, tls_addr = 0;
     uint32_t stack_commit = 0, heap_reserve = 0, heap_commit = 0;
@@ -92,6 +94,7 @@ public:
     std::string to_json() const;
 
 private:
+    static Xbe parse_alpha(std::span<const uint8_t> file);
     void index_code_sections();
 
     std::vector<uint8_t> image_;

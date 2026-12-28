@@ -69,6 +69,7 @@
 #include "clock.hpp"
 #include "time.hpp"
 #include "host.hpp"
+#include "roadrage_e3_renderer.hpp"
 #include "build_line.hpp"
 #include "stop_notice.hpp"
 #include "profiler.hpp"
@@ -7723,6 +7724,7 @@ void register_d3d_boot(const D3dConfig& config, const D3dAddresses& addresses, D
 const D3dConfig& d3d_config() { return config_storage(); }
 
 void shutdown_d3d() {
+    shutdown_roadrage_e3_renderer();
     // The device belongs to the process through g_device, a raw pointer that
     // nothing destroyed: std::exit, which ends a run, runs no destructor
     // for it. Destroyed here, the menu goes first, then the renderer, which

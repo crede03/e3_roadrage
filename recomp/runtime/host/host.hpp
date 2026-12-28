@@ -64,6 +64,7 @@ struct KernelExport {
 const KernelExport* kernel_export(uint32_t ordinal);  // nullptr if unknown
 const KernelExport* kernel_export(std::string_view name);
 inline constexpr uint32_t kernel_addr(uint32_t ordinal) { return 0x80000000u | ordinal; }
+inline constexpr uint32_t alpha_kernel_addr(uint32_t ordinal) { return 0x80010000u | ordinal; }
 
 // ---- Replacements.
 using HleFn = void (*)(rt::Context&);
@@ -174,6 +175,7 @@ struct D3dConfig {
 };
 void register_d3d(const D3dConfig& config);
 void register_dark_summit_d3d(const D3dConfig& config);
+void register_roadrage_e3_input(platform::Input* input);
 void register_crash_tag_team_racing_d3d(const D3dConfig& config);
 void register_hit_and_run_d3d(const D3dConfig& config);
 void register_hit_and_run_usa_d3d(const D3dConfig& config);
