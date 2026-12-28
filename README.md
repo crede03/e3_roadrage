@@ -11,7 +11,7 @@ Extract the ZIP, open **Play E3 Road Rage.exe**, and select your extracted 12 Ma
 
 ## AI disclaimer
 
-For the sake of clarity, I must say that Codex was used heavily in the creation of this fork. If you're looking to avoid AI-assisted recomps, roadrage-e3 isn't for you.
+For the sake of transparency, I must say that Codex was used heavily in the creation of this fork. If you're looking to avoid AI-assisted recomps, roadrage-e3 isn't for you.
 
 
 
@@ -27,7 +27,7 @@ However, the build requires an Xbox Alpha Development Kit to run. Given the fact
 ## Features
 
 - Windowed Vulkan rendering, stereo sound and controller support.
-- Press **F10** for session-only cheats. Unlock drivers and five supplied maps, add 30 seconds, freeze or resume the timer, or toggle player vehicle collision bypass.
+- Press **F10** for session-only cheats. Unlock drivers and five supplied maps (including a very early, broken Downtown map!), freeze the timer, or toggle player vehicle collision bypass.
 - Mountains has no dedicated track on this disc. Drivers configured for the missing Family Sedan mesh use the supplied Pink Family Car mesh.
 
 ## Build from source on Windows
@@ -44,7 +44,3 @@ From the source folder, run:
 The release contains the build sources. The script generates the lift and builds the runner locally from your disc. Keep the disc and generated build output outside anything you publish. See [the Alpha build documentation](docs/multi-game.md#road-rage-e3-alpha-12-may-2001) for captures and diagnostics.
 
 Upstream documentation is preserved in [README-upstream.md](README-upstream.md).
-
-## Contributors
-
-- **[OpenAI Codex](https://github.com/codex)** — contributed to the E3 port, cheat menu, and Windows launcher packaging.
