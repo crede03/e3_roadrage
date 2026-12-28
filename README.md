@@ -47,4 +47,4 @@ Upstream documentation is preserved in [README-upstream.md](README-upstream.md).
 
 ## Contributors
 
-- **OpenAI Codex** — contributed to the E3 port, cheat menu, and Windows launcher packaging.
+- **[OpenAI Codex](https://github.com/codex)** — contributed to the E3 port, cheat menu, and Windows launcher packaging.
