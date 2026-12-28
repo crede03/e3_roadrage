@@ -716,6 +716,10 @@ set_property(SOURCE recomp/runtime/host/run.cpp APPEND PROPERTY COMPILE_DEFINITI
 # (tools/player-kit/macos.cmake, package-macos.sh). SDL3 must be the fetched
 # one, built statically (-DQILIN_SYSTEM_SDL=OFF).
 option(QILIN_PLAYER_KIT "Build the player kit (tools/player-kit)" OFF)
+option(QILIN_E3_PLAYER_KIT "Build the Windows player kit for the E3 Alpha" OFF)
+if(QILIN_E3_PLAYER_KIT AND (NOT QILIN_PLAYER_KIT OR NOT WIN32 OR NOT MINGW))
+    message(FATAL_ERROR "The E3 player kit needs QILIN_PLAYER_KIT and a Windows MinGW toolchain")
+endif()
 # What the lifted code is compiled with, here and on the player's computer:
 # the same floating-point rules as qilin_runtime (bit-exact SSE), and guest
 # memory accessed as qilin_run accesses it (QILIN_CHECKED_MEMORY). -g0: zig
@@ -760,6 +764,10 @@ if(QILIN_PLAYER_KIT)
     if(NOT QILIN_IOS AND NOT ANDROID)
         target_sources(roadrage_kit_main PRIVATE recomp/runtime/host/run.cpp)
     endif()
+    if(QILIN_E3_PLAYER_KIT)
+        target_compile_definitions(roadrage_kit_main PRIVATE QILIN_ROADRAGE_E3_BRINGUP)
+        set_property(TARGET roadrage_kit_main PROPERTY QILIN_RUNNER_KEY roadrage-e3)
+    endif()
     target_include_directories(roadrage_kit_main PRIVATE recomp/src)
     if(QILIN_CHECKED_MEMORY)
         target_compile_definitions(roadrage_kit_main PRIVATE QILIN_CHECKED_MEMORY)
@@ -769,6 +777,9 @@ if(QILIN_PLAYER_KIT)
     set(kit_dir "${CMAKE_BINARY_DIR}/kit")
     set(kit_archive "${kit_dir}/libroadrage_kit.a")
     set(extra_games dark_summit crash_tag_team_racing hit_and_run hit_and_run_usa scarface)
+    if(QILIN_E3_PLAYER_KIT)
+        set(extra_games "")
+    endif()
     if(QILIN_IOS)
         set(ios_games roadrage ${extra_games})
         foreach(game IN LISTS ios_games)
